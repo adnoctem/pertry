@@ -709,7 +709,8 @@ target:
 
 - `<app>_<os>_<arch>.tar.gz` with one binary, `LICENSE` and `README.md`;
 - `pertry_<os>_<arch>.tar.gz` with every binary;
-- `CHECKSUMS_SHA256.txt` covering every tarball.
+- `CHECKSUMS_SHA256.txt` covering every tarball;
+- `CHECKSUMS_SHA256.txt.sigstore.json`, the cosign bundle signing the checksum file, written by `--sign`.
 
 Binaries inside an archive carry their bare command name (`sicht`, or `sicht.exe` on Windows), and archive entries
 are owned by root. File names carry no version, so `releases/latest/download/<file>` always names the newest
@@ -723,8 +724,16 @@ increment the minor version and fixes the patch version. The release script refu
 
 Releasing is manual and gated: the Release workflow acts only when the `PERTRY_RELEASE_ENABLED` repository variable
 is `true` and the workflow is dispatched, and it refuses a branch that has advanced past the commit the Testing
-workflow verified. Prepared artifacts are retained for 14 days, so a partial publication can be completed without
-rebuilding. The release procedure is in [Contributing][contributing_releases].
+workflow verified. A release publishes the tarballs, the checksum file and its Sigstore bundle as GitHub release
+assets.
+
+Every release is signed keylessly through Sigstore, with the release workflow's own GitHub OIDC identity and no
+signing key: the checksum file with `cosign sign-blob` in the prepare phase, before anything is published, and each
+tarball with a SLSA build provenance attestation from `actions/attest-build-provenance`, made from the published
+assets in a separate job after the checksum signature and the checksums have been verified. The certificate
+identity, and how to verify each signature, are in the [Security Policy][security_verifying]. Prepared artifacts are
+retained for 14 days, so a partial publication can be completed without rebuilding. The release procedure is in
+[Contributing][contributing_releases].
 
 ### Platform Support
 
@@ -755,6 +764,7 @@ loopback to reach it.
 [formr_readme]: ../cmd/formr/README.md
 [contributing]: CONTRIBUTING.md
 [contributing_releases]: CONTRIBUTING.md#-releases
+[security_verifying]: SECURITY.md#verifying-releases
 [security]: SECURITY.md
 [benchmarks]: benchmarks/README.md
 [benchmark_kind]: benchmarks/sicht-kind-2026-10-13.md

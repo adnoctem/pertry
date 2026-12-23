@@ -52,19 +52,47 @@ curl -fsSL https://github.com/adnoctem/pertry/releases/latest/download/pertry_li
 sicht version
 ```
 
-Prefer to check what you install first? Every release publishes a checksum file covering every tarball:
-
-```shell
-base=https://github.com/adnoctem/pertry/releases/latest/download
-curl -fsSLO "$base/sicht_linux_amd64.tar.gz"
-curl -fsSL "$base/CHECKSUMS_SHA256.txt" | sha256sum -c --ignore-missing
-tar -xzf sicht_linux_amd64.tar.gz sicht
-```
+Prefer to check what you install first? See [Verifying a Release](#-verifying-a-release).
 
 Linux and Windows are both supported, on `amd64`. The Windows build is not an afterthought: it is why this
 repository bans cgo outright, and the cross-compile for it is checked on every change. `sicht` additionally
 needs [exiftool][exiftool] and a running [Ollama][ollama] - run `sicht doctor`, which reports on every one of
 its dependencies and says what to do about each. `formr` needs a `terraform` or `tofu` executable.
+
+## 🔏 Verifying a Release
+
+Every release is signed keylessly with [Sigstore][sigstore], by the release workflow itself; there is no signing
+key. Each release publishes `CHECKSUMS_SHA256.txt`, covering every tarball, and `CHECKSUMS_SHA256.txt.sigstore.json`,
+the [cosign][cosign] bundle that signs it. Verify the checksum file's signature, then the tarball against it:
+
+```shell
+base=https://github.com/adnoctem/pertry/releases/latest/download
+curl -fsSLO "$base/sicht_linux_amd64.tar.gz"
+curl -fsSLO "$base/CHECKSUMS_SHA256.txt"
+curl -fsSLO "$base/CHECKSUMS_SHA256.txt.sigstore.json"
+
+cosign verify-blob \
+  --bundle CHECKSUMS_SHA256.txt.sigstore.json \
+  --certificate-identity 'https://github.com/adnoctem/pertry/.github/workflows/release.yaml@refs/heads/main' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  CHECKSUMS_SHA256.txt
+sha256sum -c --ignore-missing CHECKSUMS_SHA256.txt
+tar -xzf sicht_linux_amd64.tar.gz sicht
+```
+
+Each tarball also has a SLSA build provenance attestation, stored with GitHub, which names the commit and the
+workflow run that built it:
+
+```shell
+gh attestation verify sicht_linux_amd64.tar.gz \
+  --repo adnoctem/pertry \
+  --cert-identity 'https://github.com/adnoctem/pertry/.github/workflows/release.yaml@refs/heads/main'
+```
+
+The identity is the release workflow at the branch it ran on. Releases are made from `main` or `next`; one made
+from `next` is signed as `https://github.com/adnoctem/pertry/.github/workflows/release.yaml@refs/heads/next`, and
+verifies only with that identity. Releases up to and including 0.3.0 were published before signing and carry only
+the checksum file. The [Security Policy][security_verifying] explains what each check proves.
 
 ## 🛠️ Applications
 
@@ -110,6 +138,7 @@ This project is owned and maintained by [Ad Noctem Collective][org] refer to the
 [license]: LICENSE
 [contributing]: docs/CONTRIBUTING.md
 [design]: docs/ARCHITECTURE.md
+[security_verifying]: docs/SECURITY.md#verifying-releases
 [authors]: .github/AUTHORS
 [owners]: .github/CODEOWNERS
 [ci_testing_workflow]: https://github.com/adnoctem/pertry/actions/workflows/testing.yaml
@@ -128,4 +157,6 @@ This project is owned and maintained by [Ad Noctem Collective][org] refer to the
 [ollama]: https://ollama.com
 [exiftool]: https://exiftool.org
 [renovate]: https://renovatebot.com/
+[sigstore]: https://www.sigstore.dev/
+[cosign]: https://github.com/sigstore/cosign
 [precommit]: https://pre-commit.com/

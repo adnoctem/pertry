@@ -207,8 +207,8 @@ the release notes of every major update before merging it.
 
 semantic-release generates `CHANGELOG.md` from the commits; do not edit it by hand. It decides the version and
 passes it to `scripts/release-create.sh`, which checks it, builds every application for `linux/amd64` and
-`windows/amd64`, packages the tarballs and writes the checksums. The [Architecture][architecture_artifacts]
-describes the artifacts.
+`windows/amd64`, packages the tarballs and writes the checksums. In the workflow it runs with `--sign`, which signs
+the checksum file keylessly with cosign. The [Architecture][architecture_artifacts] describes the artifacts.
 
 The version reaches each binary's `version` output through `PERTRY_VERSION`, which the release script sets. Without
 it the build stamp comes from `git describe`. Run without `--version`, the script derives a version from Git and
@@ -228,6 +228,9 @@ Release configuration:
   that identity must be allowed to push the changelog commit and the release tag. Without it the run's own
   `GITHUB_TOKEN` is used.
 - `PERTRY_RELEASE_ENABLED` is the gate.
+- Signing is keyless and needs no secret. `id-token: write` is held by the two jobs that sign - the release job
+  for the checksum file and the provenance job for the tarballs' attestations - and `attestations: write` only by
+  the provenance job. The cosign version is pinned as `COSIGN_VERSION` in the workflow.
 
 The workflow's `bootstrap` input publishes exactly 0.1.0 on a repository with no version tags. It refuses to run
 once a `v*` tag exists and is not a retry mechanism.
@@ -236,7 +239,11 @@ once a `v*` tag exists and is not a retry mechanism.
 scripts/release-create.sh --check-prerequisites       # what the script needs on the machine
 scripts/release-create.sh --version 0.2.0 --dry-run   # builds everything, writes nothing
 scripts/release-create.sh --version 0.2.0             # the artifacts, under dist/
+scripts/release-create.sh --version 0.2.0 --sign      # and the checksum file's cosign bundle; needs OIDC
 ```
+
+Keyless signing needs an OIDC identity, which is why `--sign` is for the workflow: run by hand, cosign would open a
+browser and sign as whoever logs in, which is not the identity users verify.
 
 ### Completing a Partial Release
 
@@ -246,6 +253,11 @@ rebuild produces different bytes under a version that may already have been down
 
 Inspect what exists and complete only what is missing by attaching the retained assets with `gh release upload`.
 Never overwrite a published version.
+
+The retained `dist/` includes the checksum file's Sigstore bundle, so the signature is attached with the other
+assets. A signature or attestation made by hand does not carry the release workflow's identity and does not verify
+against it. When the provenance job failed, rerun that job from the release's workflow run: a rerun signs under the
+same identity.
 
 ## ℹ️ Commit Message Format
 

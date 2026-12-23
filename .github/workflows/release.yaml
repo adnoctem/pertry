@@ -6,8 +6,14 @@ name: Release
 # below refuses a branch that has moved on since.
 #
 # Several applications, one monorepo, one version. A release publishes one tarball per application
-# per platform, plus a checksum file, as GitHub release assets - all stamped with the same
-# version.
+# per platform, the checksum file and its Sigstore bundle as GitHub release assets - all stamped
+# with the same version.
+#
+# Everything is signed keylessly through Sigstore: the checksum file with `cosign sign-blob`, and
+# each tarball with a build provenance attestation. The certificates name this workflow file and
+# the branch it was dispatched on, so a release from main verifies as
+# https://github.com/adnoctem/pertry/.github/workflows/release.yaml@refs/heads/main
+# and one from next as the same with @refs/heads/next.
 on:
   workflow_dispatch:
     inputs:
@@ -22,6 +28,10 @@ on:
         type: boolean
 
 permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=sigstore/cosign
+  COSIGN_VERSION: v3.1.7
 
 defaults:
   run:
@@ -41,6 +51,12 @@ jobs:
       contents: write # create the tag, the release and the changelog commit
       issues: write # semantic-release comments on a failed release
       pull-requests: write
+      # Signing happens in the prepare phase, before anything is published, so a release cannot
+      # go out without its signature.
+      id-token: write # cosign's OIDC token, for the certificate signing the checksum file
+    outputs:
+      published: ${{ steps.result.outputs.published }}
+      version: ${{ steps.result.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,6 +115,14 @@ jobs:
           echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
           echo "LIBSH_DIR=$("${HOME}/.local/bin/libman" path)" >>"${GITHUB_ENV}"
 
+      # scripts/release-create.sh --sign calls cosign on the checksum file, from both release
+      # paths below. The installer verifies the cosign binary it downloads before putting it on
+      # PATH.
+      - name: Set up cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
       # The first release cannot come from semantic-release: with no version tag to compare
       # against it proposes 1.0.0, which the 0.x policy in the release script refuses. This path
       # builds and publishes exactly 0.1.0 and creates the tag every later release is measured
@@ -108,13 +132,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.ANC_GITHUB_TOKEN || github.token }}
         run: |
-          scripts/release-create.sh --version 0.1.0
+          scripts/release-create.sh --version 0.1.0 --sign
 
           gh release create v0.1.0 \
             --target "${GITHUB_SHA}" \
             --title v0.1.0 \
             --generate-notes \
-            dist/*.tar.gz dist/CHECKSUMS_SHA256.txt
+            dist/*.tar.gz dist/CHECKSUMS_SHA256.txt dist/CHECKSUMS_SHA256.txt.sigstore.json
 
       - name: Prepare and publish the release
         if: ${{ !inputs.bootstrap }}
@@ -142,6 +166,7 @@ jobs:
       # working out which one took it.
       - name: Report what was released
         if: always()
+        id: result
         env:
           BOOTSTRAP_RELEASE: ${{ inputs.bootstrap }}
           SEMANTIC_PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
@@ -156,6 +181,8 @@ jobs:
           fi
 
           echo "Released: published=${published} version=${version:-none}"
+          echo "published=${published}" >>"${GITHUB_OUTPUT}"
+          echo "version=${version}" >>"${GITHUB_OUTPUT}"
           echo "- published: \`${published}\`" >>"${GITHUB_STEP_SUMMARY}"
           echo "- version: \`${version:-none}\`" >>"${GITHUB_STEP_SUMMARY}"
 
@@ -172,3 +199,55 @@ jobs:
             dist/**
           if-no-files-found: warn
           retention-days: 14
+
+  # Attests the build provenance of every tarball in the release just published.
+  #
+  # A job of its own so that it is the only one holding `attestations: write`. It attests the
+  # assets as they were published, downloaded from the release, rather than the copies the release
+  # job built. Before attesting, it verifies the checksum file's signature against this workflow's
+  # identity and the tarballs against the checksum file, the same two steps the README gives users.
+  provenance:
+    name: Attest the release tarballs
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # download the release assets
+      id-token: write # the OIDC token, for the certificate signing the attestations
+      attestations: write # store them with GitHub, where `gh attestation verify` finds them
+    steps:
+      - name: Set up cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Download the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          gh release download "v${VERSION}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --dir dist \
+            --pattern '*.tar.gz' \
+            --pattern CHECKSUMS_SHA256.txt \
+            --pattern CHECKSUMS_SHA256.txt.sigstore.json
+
+      # The identity is this run's own workflow reference, which is what the release job's
+      # certificate named: the workflow file at the branch the run was dispatched on.
+      - name: Verify the signed checksums
+        working-directory: dist
+        env:
+          IDENTITY: ${{ github.server_url }}/${{ github.workflow_ref }}
+        run: |
+          cosign verify-blob \
+            --bundle CHECKSUMS_SHA256.txt.sigstore.json \
+            --certificate-identity "${IDENTITY}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            CHECKSUMS_SHA256.txt
+          sha256sum -c CHECKSUMS_SHA256.txt
+
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz

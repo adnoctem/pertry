@@ -37,9 +37,39 @@ download URLs always move to the newest release.
 
 ## Verifying Releases
 
-Every release publishes `CHECKSUMS_SHA256.txt` covering its tarballs, served over HTTPS from GitHub. Verify a
-download against it before installing; the [README][readme] shows how. Checksums detect corruption and tampering in
-transit; they do not authenticate the publisher independently of GitHub. Release tarballs are not signed.
+Releases are signed keylessly through [Sigstore][sigstore]. No long-lived signing key exists. The release workflow
+asks GitHub for an OpenID Connect token, which names the repository, the workflow file and the branch the run was
+dispatched on, and exchanges it for a certificate from Sigstore's certificate authority that is valid for ten
+minutes. The signature and the certificate are recorded in Sigstore's public transparency log, Rekor. A verifier
+therefore trusts a workflow identity rather than a key, and should pin the exact identity and issuer rather than a
+pattern:
+
+| Release made from | Certificate identity                                                                |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| `main`            | `https://github.com/adnoctem/pertry/.github/workflows/release.yaml@refs/heads/main` |
+| `next`            | `https://github.com/adnoctem/pertry/.github/workflows/release.yaml@refs/heads/next` |
+
+The issuer is always `https://token.actions.githubusercontent.com`. The workflow is dispatched on a branch, by the
+Testing workflow or by hand, and refuses any branch but these two. A release from either is a normal release rather
+than a prerelease, so check which branch a release came from before deciding which identity to accept.
+
+What a release signs, and how to check it:
+
+- **`CHECKSUMS_SHA256.txt`** covers every tarball and is signed with `cosign sign-blob`. The signature,
+  certificate and log entry are published beside it as `CHECKSUMS_SHA256.txt.sigstore.json`. Verify the file with
+  `cosign verify-blob`, giving it the bundle, the identity and the issuer, then each tarball against the file with
+  `sha256sum -c`. The file is signed before the release is published, so a release without its bundle is a partial
+  one.
+- **Each tarball** has a SLSA build provenance attestation from `actions/attest-build-provenance`, stored with
+  GitHub. `gh attestation verify` with `--repo adnoctem/pertry` and `--cert-identity` checks it and shows the
+  commit and the workflow run that built the tarball.
+
+The [README][readme] shows the complete commands. Releases up to and including 0.3.0 were published before signing
+and carry only the checksum file, which detects corruption and tampering in transit but does not authenticate the
+publisher independently of GitHub. A valid signature proves that the release workflow on that branch produced the
+artifact, and that nobody changed it afterwards, on GitHub or in transit. It does not prove that the commit it was
+built from is free of defects, and anyone able to push to `main` or `next` and dispatch the workflow can produce a
+validly signed release.
 
 ## Trust and Privilege Boundaries
 
@@ -87,6 +117,10 @@ Tests use synthetic fixtures. Integration tests that read a real archive take it
 skip without it. The end-to-end suite starts a Linkwarden stack through the local Docker engine with credentials
 generated per run, and binds a local port; run it on a trusted machine. The scripts source code from `LIBSH_DIR`;
 use a trusted libsh installation of a pinned release.
+
+<!-- General links -->
+
+[sigstore]: https://www.sigstore.dev/
 
 <!-- File references -->
 
