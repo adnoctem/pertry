@@ -199,7 +199,9 @@ only works against a hosted service, does not belong in it.
 
 Renovate proposes updates. rules_go and Gazelle are grouped, and the `modernc.org` SQLite modules are grouped,
 because each set is verified together. The Go SDK is pinned in both `MODULE.bazel` and `go.mod`, and a custom
-Renovate manager keeps the two in step. A Linkwarden image update is labelled `e2e`, because
+Renovate manager keeps the two in step. The `customManagers:githubActionsVersions` preset reads the
+`# renovate: datasource=... depName=...` comment above a `*_VERSION` value in a workflow, which is how
+`COSIGN_VERSION` and both `LIBSH_VERSION` pins are updated. A Linkwarden image update is labelled `e2e`, because
 `tests/e2e/linkwarden` encodes that version's import behaviour; run the end-to-end tests before merging it. Review
 the release notes of every major update before merging it.
 

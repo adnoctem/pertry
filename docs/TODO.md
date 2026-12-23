@@ -44,9 +44,6 @@
       bundle, the provenance job's `cosign verify-blob` accepts the release job's identity, and
       `gh attestation verify` finds the tarballs' attestations. None of it can run outside a GitHub Actions job with
       `id-token: write`.
-- [ ] Renovate does not yet read the `# renovate:` annotations on `LIBSH_VERSION` and `COSIGN_VERSION` in the
-      Release workflow: they need the `customManagers:githubActionsVersions` preset, which `config:recommended`
-      does not include.
 - [ ] Remove the Release workflow's `bootstrap` input once `v0.1.0` exists, and narrow the Checkov `CKV_GHA_7`
       suppression in `.github/linters/.checkov.yaml` to the remaining `sha` input.
 
